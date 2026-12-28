@@ -1,7 +1,10 @@
 use bytes::Bytes;
 use librqbit::api::TorrentIdOrHash;
-use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, TorrentStatsState};
-use std::path::PathBuf;
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Session, SessionOptions,
+    SessionPersistenceConfig, TorrentStatsState,
+};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -41,6 +44,7 @@ pub struct TorrentSnapshot {
     pub peers: u32,
     pub state: TorrentUiState,
     pub error: Option<String>,
+    pub magnet: String,
 }
 
 /// Magnet/.torrent still resolving metadata — not yet in the librqbit session.
@@ -106,6 +110,62 @@ pub fn spawn_engine(download_dir: PathBuf) -> EngineHandle {
     }
 }
 
+/// Starts the session on the DHT port saved from the last run, falling back to a free one.
+///
+/// Windows (Hyper-V/WSL/Docker) reserves UDP port ranges that change between boots. When the
+/// saved port lands in one, binding fails with os error 10013 on every start.
+async fn start_session(download_dir: &Path, session_dir: &Path) -> anyhow::Result<Arc<Session>> {
+    let options = |dht_port| SessionOptions {
+        dht: Some(DhtSessionConfig {
+            port: dht_port,
+            ..Default::default()
+        }),
+        // Restores the torrent list on the next start, without re-hashing finished files.
+        persistence: Some(SessionPersistenceConfig::Json {
+            folder: Some(session_dir.to_path_buf()),
+        }),
+        fastresume: true,
+        ..Default::default()
+    };
+    match Session::new_with_opts(download_dir.to_path_buf(), options(None)).await {
+        Ok(session) => Ok(session),
+        Err(e) => {
+            tracing::warn!("sessão não iniciou, tentando outra porta DHT: {e:#}");
+            // Port 0: the OS picks a free port, which is then saved for the next run.
+            Session::new_with_opts(download_dir.to_path_buf(), options(Some(0))).await
+        }
+    }
+}
+
+/// Rebuilds a shareable magnet link, so `.torrent` files can be copied as magnets too.
+fn magnet_link<'a>(
+    info_hash: &str,
+    name: Option<&str>,
+    trackers: impl Iterator<Item = &'a str>,
+) -> String {
+    let mut link = format!("magnet:?xt=urn:btih:{info_hash}");
+    if let Some(name) = name {
+        link.push_str("&dn=");
+        link.push_str(&percent_encode(name));
+    }
+    for tracker in trackers {
+        link.push_str("&tr=");
+        link.push_str(&percent_encode(tracker));
+    }
+    link
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 async fn engine_loop(
     mut download_dir: PathBuf,
     mut cmd_rx: mpsc::UnboundedReceiver<EngineCommand>,
@@ -116,7 +176,7 @@ async fn engine_loop(
     let mut next_pending_id: u64 = 1;
     let (job_tx, mut job_rx) = mpsc::unbounded_channel::<JobResult>();
 
-    let session = match Session::new(download_dir.clone()).await {
+    let session = match start_session(&download_dir, &crate::config::session_dir()).await {
         Ok(s) => {
             let _ = snapshot_tx.send(EngineSnapshot {
                 torrents: Vec::new(),
@@ -472,6 +532,11 @@ fn publish_snapshot(
                 peers,
                 state,
                 error: stats.error,
+                magnet: magnet_link(
+                    &handle.info_hash().as_string(),
+                    handle.name().as_deref(),
+                    handle.shared().trackers.iter().map(|t| t.as_str()),
+                ),
             }
         })
         .collect()
@@ -483,4 +548,45 @@ fn publish_snapshot(
         last_error,
         ready: true,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn magnet_link_round_trips_name() {
+        let link = magnet_link(
+            "aabb",
+            Some("São João & cia"),
+            ["udp://t.example:80/announce?a=1&b=2"].into_iter(),
+        );
+        assert_eq!(link.matches('&').count(), 2);
+        assert_eq!(magnet_display_name(&link), "São João & cia");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn torrent_list_survives_restart() {
+        let root = std::env::temp_dir().join(format!("launchtorrent-test-{}", std::process::id()));
+        let (downloads, session_dir) = (root.join("downloads"), root.join("session"));
+        std::fs::create_dir_all(&downloads).unwrap();
+        // Minimal single-file torrent; the piece hash does not match, so it stays incomplete.
+        let mut torrent =
+            b"d4:infod6:lengthi4e4:name8:test.bin12:piece lengthi16384e6:pieces20:".to_vec();
+        torrent.extend_from_slice(&[7; 20]);
+        torrent.extend_from_slice(b"ee");
+        let file = root.join("test.torrent");
+        std::fs::write(&file, torrent).unwrap();
+
+        let session = start_session(&downloads, &session_dir).await.unwrap();
+        add_torrent_file(&session, &file, &downloads).await.unwrap();
+        session.stop().await;
+        drop(session);
+
+        let session = start_session(&downloads, &session_dir).await.unwrap();
+        let names: Vec<_> = session.with_torrents(|it| it.map(|(_, h)| h.name()).collect());
+        session.stop().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(names, vec![Some("test.bin".to_string())]);
+    }
 }

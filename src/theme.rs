@@ -197,6 +197,7 @@ pub enum Icon {
     Alert,
     Plus,
     Clipboard,
+    Copy,
     File,
     Link,
     Close,
@@ -297,6 +298,21 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 s,
                 StrokeKind::Middle,
             );
+        }
+        Icon::Copy => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.34, 0.34), p(0.88, 0.88)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
+            line(vec![
+                p(0.66, 0.20),
+                p(0.66, 0.12),
+                p(0.12, 0.12),
+                p(0.12, 0.66),
+                p(0.20, 0.66),
+            ]);
         }
         Icon::File => {
             line(vec![

@@ -163,6 +163,7 @@ fn pending_style() -> StateStyle {
 enum RowAction {
     Pause(usize),
     Resume(usize),
+    CopyMagnet(String),
     OpenFolder(String),
     AskRemove { id: usize, name: String },
 }
@@ -972,6 +973,10 @@ impl eframe::App for LaunchTorrentApp {
             match action {
                 RowAction::Pause(id) => self.engine.send(EngineCommand::Pause(id)),
                 RowAction::Resume(id) => self.engine.send(EngineCommand::Resume(id)),
+                RowAction::CopyMagnet(link) => {
+                    ctx.copy_text(link);
+                    self.flash("Magnet copiado.");
+                }
                 RowAction::OpenFolder(name) => self.open_in_explorer(&name),
                 RowAction::AskRemove { id, name } => {
                     self.remove_dialog = Some(RemoveDialog { id, name })
@@ -1191,8 +1196,10 @@ fn drop_overlay(ctx: &egui::Context) {
 
 const ROW_ICON: f32 = 40.0;
 const ROW_SPEEDS_W: f32 = 104.0;
+/// Reserved up front so the icon is centered against the three text lines.
+const ROW_CONTENT_H: f32 = 70.0;
 const ROW_BTN: f32 = 36.0;
-const ROW_BTNS_W: f32 = ROW_BTN * 3.0 + 6.0 * 2.0;
+const ROW_BTNS_W: f32 = ROW_BTN * 4.0 + 6.0 * 3.0;
 const ROW_GAP: f32 = 16.0;
 
 fn row_frame(border: Color32) -> egui::Frame {
@@ -1280,7 +1287,7 @@ fn speeds_column(ui: &mut egui::Ui, down: Option<u64>, up: Option<u64>) {
 }
 
 fn middle_width(ui: &egui::Ui) -> f32 {
-    (ui.available_width() - ROW_ICON - ROW_SPEEDS_W - ROW_BTNS_W - ROW_GAP * 3.0).max(160.0)
+    (ui.available_width() - ROW_SPEEDS_W - ROW_BTNS_W - ROW_GAP * 2.0).max(160.0)
 }
 
 fn draw_pending_row(ui: &mut egui::Ui, p: &PendingAdd) {
@@ -1289,10 +1296,11 @@ fn draw_pending_row(ui: &mut egui::Ui, p: &PendingAdd) {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
+            ui.set_min_height(ROW_CONTENT_H);
             state_icon_box(ui, &style);
             let mid_w = middle_width(ui);
             ui.allocate_ui_with_layout(
-                egui::vec2(mid_w, 0.0),
+                egui::vec2(mid_w, ROW_CONTENT_H),
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.set_width(mid_w);
@@ -1329,10 +1337,11 @@ fn draw_torrent_row(ui: &mut egui::Ui, t: &TorrentSnapshot, shown: f32) -> Optio
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
+            ui.set_min_height(ROW_CONTENT_H);
             state_icon_box(ui, &style);
             let mid_w = middle_width(ui);
             ui.allocate_ui_with_layout(
-                egui::vec2(mid_w, 0.0),
+                egui::vec2(mid_w, ROW_CONTENT_H),
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.set_width(mid_w);
@@ -1387,6 +1396,17 @@ fn draw_torrent_row(ui: &mut egui::Ui, t: &TorrentSnapshot, shown: f32) -> Optio
                             action = Some(RowAction::Pause(t.id));
                         }
                     }
+                }
+                if theme::icon_button(
+                    ui,
+                    ButtonKind::Secondary,
+                    Icon::Copy,
+                    "Copiar magnet",
+                    ROW_BTN,
+                )
+                .clicked()
+                {
+                    action = Some(RowAction::CopyMagnet(t.magnet.clone()));
                 }
                 if theme::icon_button(
                     ui,

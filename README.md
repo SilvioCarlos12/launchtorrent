@@ -8,6 +8,8 @@ Cliente BitTorrent desktop em Rust: UI nativa (`eframe`/`egui`) + motor `librqbi
 - Arrastar e soltar `.torrent` na janela
 - Barra lateral com filtros (Todos, Baixando, Pausados, Concluídos, Com erro) e contadores
 - Lista com progresso, tempo restante, velocidades ↓/↑ e peers
+- Lista salva: ao reabrir o app, os torrents voltam de onde pararam
+- Copiar o link magnet de qualquer torrent da lista
 - Pausar / retomar / abrir pasta / remover (com opção de apagar os arquivos)
 - Barra de status com estado do motor e velocidades totais
 - Pasta de download configurável (padrão: `Downloads/LaunchTorrent`)

@@ -85,11 +85,19 @@ pub fn default_download_dir() -> PathBuf {
         .join("LaunchTorrent")
 }
 
-pub fn config_file_path() -> PathBuf {
+fn app_data_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("LaunchTorrent")
-        .join("config.toml")
+}
+
+pub fn config_file_path() -> PathBuf {
+    app_data_dir().join("config.toml")
+}
+
+/// Where the torrent list is kept between runs.
+pub fn session_dir() -> PathBuf {
+    app_data_dir().join("session")
 }
 
 pub fn path_display(path: &Path) -> String {

@@ -1,6 +1,6 @@
 [package]
 name = "launchtorrent"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Cliente BitTorrent desktop com UI nativa (egui) e motor librqbit"
 license = "MIT"
